@@ -58,6 +58,7 @@ function handle(e, p) {
       case 'adminAuth':  out = actionAdminAuth(p); break;
       case 'adminList':  out = actionAdminList(p); break;
       case 'adminReset': out = actionAdminReset(p); break;
+      case 'access':     out = actionAccess(p); break;
       default:          out = { ok: false, error: 'unknown_action' };
     }
   } catch (err) {
@@ -434,6 +435,45 @@ function actionAdminReset(p) {
   if (!rowNum) return { ok: false, error: 'not_found' };
   setRegistryCell(reg, rowNum, 'passwordHash', '');
   return { ok: true, name: name };
+}
+
+// ====== GATE / BLACKLIST (ให้ n8n เรียกเช็คก่อนตอบคำสั่ง) ======
+// ชีต blacklist: คอลัมน์ name, uid, note (ใส่ชื่อ "หรือ" uid ก็ได้)
+function getBlacklistSheet() {
+  var sh = ss().getSheetByName('blacklist');
+  if (!sh) { sh = ss().insertSheet('blacklist'); sh.appendRow(['name', 'uid', 'note']); }
+  return sh;
+}
+function isBlacklisted(name, uid) {
+  var sh = getBlacklistSheet();
+  var last = sh.getLastRow();
+  if (last < 2) return false;
+  var ncol = Math.max(1, sh.getLastColumn());
+  var vals = sh.getRange(2, 1, last - 1, ncol).getValues();
+  var N = String(name || '').trim();
+  var U = String(uid || '').trim();
+  for (var i = 0; i < vals.length; i++) {
+    var bn = String(vals[i][0] || '').trim();
+    var bu = ncol >= 2 ? String(vals[i][1] || '').trim() : '';
+    if (bn && N && bn === N) return true;
+    if (bu && U && bu === U) return true;
+  }
+  return false;
+}
+// n8n ส่ง uid (ดิบจาก webhook) มาเช็ค: ลงทะเบียนยัง + ติด blacklist ไหม (ไม่ต้องใช้ token)
+function actionAccess(p) {
+  var uid = String(p.uid || '').trim();
+  if (!uid) return { ok: false, error: 'no_uid', registered: false, blacklisted: false };
+  var reg = getRegistry();
+  var rowNum = registryFindByUid(reg, uid);
+  var registered = false, name = '';
+  if (rowNum) {
+    var o = registryRowObj(reg, rowNum);
+    registered = !!String(o.passwordHash).trim();
+    name = String(o.registeredName).trim();
+  }
+  var black = (name || uid) ? isBlacklisted(name, uid) : false;
+  return { ok: true, registered: registered, blacklisted: black, name: name };
 }
 
 // ส่งเฉพาะฟิลด์ที่โชว์ได้ (ตัด ' นำเบอร์ออก)
