@@ -86,8 +86,12 @@
     <label>เบอร์โทรสำรอง</label><div class="readonly-box" id="v-phone2">—</div>
     <label>Line ID</label><div class="readonly-box" id="v-lineid">—</div>
 
+    <div class="alert alert-info" style="display:block;">ℹ️ ต้องการเปลี่ยนแปลง/แก้ไข <b>ตำแหน่ง</b> กรุณาติดต่อ admin (หางปลา)</div>
+
     <div class="alert alert-success" id="view-success"></div>
     <button class="btn btn-primary" onclick="startEdit()">✏️ แก้ไขข้อมูล</button>
+    <button class="btn btn-success" onclick="confirmInfo()">✅ ยืนยันข้อมูลถูกต้อง</button>
+    <button class="btn btn-secondary" onclick="closeApp()">ปิดหน้าลงทะเบียน</button>
   </div>
 
   <!-- EDIT: แก้ไข + รหัส -->
@@ -242,6 +246,16 @@ function showMember(m,justReg){
   if(justReg){s.textContent='✅ ลงทะเบียนสำเร็จ! ข้อมูลยืนยันแล้ว';s.style.display='block';}
   else{s.style.display='none';}
   go('step-view');
+}
+
+function confirmInfo(){
+  const s=document.getElementById('view-success');
+  s.textContent='✅ ยืนยันข้อมูลเรียบร้อยแล้ว กำลังปิดหน้าต่าง...';s.style.display='block';
+  setTimeout(closeApp,1200);
+}
+function closeApp(){
+  try{ if(liff.isInClient()){ liff.closeWindow(); return; } }catch(e){}
+  msg('ปิดหน้านี้ได้เลยครับ ✅','success');
 }
 
 function startEdit(){
