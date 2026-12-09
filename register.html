@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RPCA60 ลงทะเบียน/แก้ไขข้อมูล</title>
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;font-family:'Sarabun',sans-serif;}
+  body{background:#f0f4f8;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px;}
+  .card{background:#fff;border-radius:16px;padding:24px 20px;width:100%;max-width:440px;box-shadow:0 4px 20px rgba(0,0,0,.1);}
+  .header{text-align:center;margin-bottom:18px;}
+  .header h1{font-size:19px;color:#1E3A5F;font-weight:700;}
+  .header p{font-size:12px;color:#888;margin-top:3px;}
+  label{display:block;font-size:13px;color:#555;margin:12px 0 4px;}
+  input,select{width:100%;padding:10px 12px;border:1.5px solid #ddd;border-radius:8px;font-size:15px;color:#333;}
+  input:focus,select:focus{outline:none;border-color:#1E3A5F;}
+  input:disabled{background:#f5f5f5;color:#777;}
+  .btn{width:100%;padding:12px;border:none;border-radius:10px;font-size:16px;font-weight:600;cursor:pointer;margin-top:14px;}
+  .btn:active{opacity:.85;}
+  .btn-primary{background:#1E3A5F;color:#fff;}
+  .btn-success{background:#2C7A4B;color:#fff;}
+  .btn-secondary{background:#eee;color:#555;}
+  .alert{padding:11px 13px;border-radius:8px;font-size:14px;margin-top:12px;display:none;}
+  .alert-error{background:#fff0f0;color:#c0392b;border:1px solid #f5c6cb;}
+  .alert-success{background:#f0fff4;color:#27ae60;border:1px solid #c3e6cb;}
+  .alert-info{background:#f0f4ff;color:#1E3A5F;border:1px solid #c5d4f0;}
+  .divider{border:none;border-top:1px solid #eee;margin:18px 0;}
+  .step{display:none;}.step.active{display:block;}
+  .loading{text-align:center;color:#888;font-size:14px;padding:24px 0;}
+  .readonly-box{background:#f0f4ff;border-radius:8px;padding:10px 13px;font-size:14px;color:#1E3A5F;margin-top:4px;}
+  .readonly-box b{font-weight:700;}
+  .verified{color:#2C7A4B;font-weight:700;font-size:13px;margin-top:6px;}
+  .section-title{font-size:13px;color:#1E3A5F;font-weight:600;margin:16px 0 4px;}
+  .search-wrap{position:relative;}
+  .suggest{position:absolute;left:0;right:0;top:100%;background:#fff;border:1px solid #ddd;border-radius:0 0 8px 8px;max-height:220px;overflow-y:auto;z-index:5;display:none;}
+  .suggest div{padding:9px 12px;font-size:14px;cursor:pointer;border-bottom:1px solid #f2f2f2;}
+  .suggest div:hover{background:#f0f4ff;}
+  .hint{font-size:12px;color:#999;margin-top:4px;}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="header">
+    <h1 id="title">🎓 RPCA60</h1>
+    <p>นักเรียนนายร้อยตำรวจ รุ่น 60</p>
+  </div>
+
+  <!-- loading -->
+  <div class="step active" id="step-loading"><div class="loading">⏳ กำลังเชื่อมต่อ LINE...</div></div>
+
+  <!-- REGISTER: เลือกชื่อ -->
+  <div class="step" id="step-pick">
+    <div class="section-title">📋 เลือกชื่อของคุณ</div>
+    <div class="search-wrap">
+      <input type="text" id="name-search" placeholder="พิมพ์เพื่อค้นหาชื่อ..." autocomplete="off">
+      <div class="suggest" id="suggest"></div>
+    </div>
+    <div class="hint">พิมพ์ชื่อหรือนามสกุล แล้วเลือกจากรายการ</div>
+    <div class="readonly-box" id="picked" style="display:none;"></div>
+    <div class="alert alert-error" id="pick-error"></div>
+    <button class="btn btn-primary" id="pick-next" onclick="pickConfirm()" style="display:none;">ยืนยันชื่อนี้</button>
+  </div>
+
+  <!-- REGISTER: ตั้งรหัส -->
+  <div class="step" id="step-setpw">
+    <div class="section-title">🔐 ตั้งรหัสผ่าน 6 หลัก</div>
+    <div class="alert alert-info" style="display:block;">ใช้สำหรับยืนยันตัวตนเวลาแก้ไขข้อมูลครั้งต่อไป จำให้ดีนะครับ</div>
+    <label>รหัส 6 หลัก (ตัวเลข)</label>
+    <input type="tel" id="pw1" maxlength="6" inputmode="numeric" placeholder="______">
+    <label>ยืนยันรหัสอีกครั้ง</label>
+    <input type="tel" id="pw2" maxlength="6" inputmode="numeric" placeholder="______">
+    <div class="alert alert-error" id="pw-error"></div>
+    <button class="btn btn-success" onclick="doRegister()">ลงทะเบียน</button>
+    <button class="btn btn-secondary" onclick="go('step-pick')">← กลับ</button>
+  </div>
+
+  <!-- VIEW: แสดงข้อมูล (readonly) -->
+  <div class="step" id="step-view">
+    <div class="section-title">ข้อมูลของคุณ</div>
+    <div class="readonly-box" id="view-head"></div>
+    <div class="verified" id="view-verified">✅ ยืนยันข้อมูลแล้ว</div>
+
+    <hr class="divider">
+    <label>เบอร์โทรหลัก</label><div class="readonly-box" id="v-phone">—</div>
+    <label>เบอร์โทรสำรอง</label><div class="readonly-box" id="v-phone2">—</div>
+    <label>Line ID</label><div class="readonly-box" id="v-lineid">—</div>
+
+    <div class="alert alert-success" id="view-success"></div>
+    <button class="btn btn-primary" onclick="startEdit()">✏️ แก้ไขข้อมูล</button>
+  </div>
+
+  <!-- EDIT: แก้ไข + รหัส -->
+  <div class="step" id="step-edit">
+    <div class="section-title">✏️ แก้ไขข้อมูล</div>
+    <label>เบอร์โทรหลัก</label>
+    <input type="tel" id="e-phone" maxlength="10" inputmode="numeric" placeholder="0812345678">
+    <label>เบอร์โทรสำรอง</label>
+    <input type="tel" id="e-phone2" maxlength="10" inputmode="numeric" placeholder="0812345678">
+    <label>Line ID</label>
+    <input type="text" id="e-lineid" placeholder="@lineid">
+
+    <hr class="divider">
+    <label>🔐 ใส่รหัสผ่าน 6 หลัก เพื่อยืนยัน</label>
+    <input type="tel" id="e-pw" maxlength="6" inputmode="numeric" placeholder="______">
+
+    <div class="alert alert-error" id="edit-error"></div>
+    <button class="btn btn-success" onclick="doUpdate()">💾 บันทึก</button>
+    <button class="btn btn-secondary" onclick="go('step-view')">← ยกเลิก</button>
+  </div>
+
+  <!-- generic message -->
+  <div class="step" id="step-msg">
+    <div class="alert" id="msg-box" style="display:block;"></div>
+    <button class="btn btn-secondary" onclick="location.reload()">โหลดใหม่</button>
+  </div>
+</div>
+
+<script>
+/* ============ CONFIG (เติมหลังสร้าง LIFF + Deploy Apps Script) ============ */
+const LIFF_ID     = '2013079956-bftAly4M';          // จาก LINE Login > LIFF
+const BACKEND_URL = 'https://script.google.com/macros/s/AKfycbwQpiPxazbEp-LIitBz1o97F2-hmFtW8cefKGC2595O7d_qkFi0SVv-hnF7BnlzoJW-/exec'; // Apps Script Web app URL
+/* ====================================================================== */
+
+let MODE = 'register';            // register | edit (จาก ?mode=)
+let ACCESS_TOKEN = '';
+let ALL_MEMBERS = [];
+let pickedName = '';
+const ADMIN = 'ติดต่อ admin (หางปลา)';
+
+function go(id){document.querySelectorAll('.step').forEach(s=>s.classList.remove('active'));document.getElementById(id).classList.add('active');}
+function err(id,m){const e=document.getElementById(id);e.textContent=m;e.style.display='block';}
+function clr(id){document.getElementById(id).style.display='none';}
+function msg(text,type){const b=document.getElementById('msg-box');b.className='alert alert-'+(type||'info');b.textContent=text;go('step-msg');}
+
+async function api(payload){
+  payload.accessToken = ACCESS_TOKEN;
+  const res = await fetch(BACKEND_URL,{method:'POST',body:JSON.stringify(payload)});
+  return res.json();
+}
+
+async function boot(){
+  const params = new URLSearchParams(location.search);
+  MODE = params.get('mode')==='edit' ? 'edit' : 'register';
+  document.getElementById('title').textContent = MODE==='edit' ? '✏️ แก้ไขข้อมูล RPCA60' : '📋 ลงทะเบียน RPCA60';
+  try{
+    await liff.init({liffId:LIFF_ID});
+    if(!liff.isLoggedIn()){ liff.login(); return; }
+    ACCESS_TOKEN = liff.getAccessToken();
+  }catch(e){ msg('เชื่อมต่อ LINE ไม่สำเร็จ: '+e,'error'); return; }
+
+  if(MODE==='edit'){ loadEdit(); }
+  else{ loadRegister(); }
+}
+
+/* ---------- REGISTER ---------- */
+async function loadRegister(){
+  // ถ้าเคยลงทะเบียนแล้ว → ไปหน้าแสดงข้อมูลเลย
+  const st = await api({action:'status'});
+  if(st.ok && st.registered){ return loadEdit(); }
+  const r = await api({action:'list'});
+  if(!r.ok){ return msg('โหลดรายชื่อไม่สำเร็จ','error'); }
+  ALL_MEMBERS = r.members;
+  go('step-pick');
+}
+
+const searchEl = ()=>document.getElementById('name-search');
+document.addEventListener('input',e=>{
+  if(e.target.id!=='name-search') return;
+  const q=e.target.value.trim().toLowerCase();
+  const box=document.getElementById('suggest');
+  document.getElementById('pick-next').style.display='none';
+  document.getElementById('picked').style.display='none';
+  if(!q){box.style.display='none';return;}
+  const hits=ALL_MEMBERS.filter(m=>m.name.toLowerCase().includes(q)).slice(0,30);
+  box.innerHTML=hits.map(m=>`<div data-n="${encodeURIComponent(m.name)}">${m.rank?m.rank+' ':''}${m.name}</div>`).join('');
+  box.style.display=hits.length?'block':'none';
+});
+document.addEventListener('click',e=>{
+  if(e.target.closest('#suggest div')){
+    const d=e.target.closest('#suggest div');
+    pickedName=decodeURIComponent(d.getAttribute('data-n'));
+    searchEl().value=d.textContent;
+    document.getElementById('suggest').style.display='none';
+    const pk=document.getElementById('picked');
+    pk.innerHTML='เลือก: <b>'+d.textContent+'</b>';pk.style.display='block';
+    document.getElementById('pick-next').style.display='block';
+  }
+});
+
+async function pickConfirm(){
+  clr('pick-error');
+  if(!pickedName) return err('pick-error','กรุณาเลือกชื่อจากรายการ');
+  const c=await api({action:'checkName',name:pickedName});
+  if(!c.ok) return err('pick-error','ตรวจสอบไม่สำเร็จ');
+  if(!c.available) return err('pick-error','❌ ชื่อนี้มีคนลงทะเบียนแล้ว หากเป็นคุณจริง กรุณา '+ADMIN);
+  go('step-setpw');
+}
+
+async function doRegister(){
+  clr('pw-error');
+  const p1=document.getElementById('pw1').value.trim(), p2=document.getElementById('pw2').value.trim();
+  if(!/^\d{6}$/.test(p1)) return err('pw-error','รหัสต้องเป็นตัวเลข 6 หลัก');
+  if(p1!==p2) return err('pw-error','รหัสสองช่องไม่ตรงกัน');
+  const r=await api({action:'register',name:pickedName,password:p1});
+  if(!r.ok){
+    const map={name_taken:'ชื่อนี้มีคนลงทะเบียนแล้ว กรุณา '+ADMIN,uid_has_other_name:'บัญชี LINE นี้ผูกกับชื่ออื่นแล้ว',bad_password:'รหัสต้องเป็นตัวเลข 6 หลัก'};
+    return err('pw-error','❌ '+(map[r.error]||r.error));
+  }
+  showMember(r.member,true);
+}
+
+/* ---------- EDIT / VIEW ---------- */
+async function loadEdit(){
+  const r=await api({action:'getMember'});
+  if(!r.ok){
+    if(r.error==='not_registered'){ // ยังไม่ลงทะเบียน → พาไปลงทะเบียน
+      MODE='register'; return loadRegister();
+    }
+    return msg('โหลดข้อมูลไม่สำเร็จ','error');
+  }
+  showMember(r.member,false);
+}
+
+function showMember(m,justReg){
+  document.getElementById('view-head').innerHTML='<b>'+(m.rank?m.rank+' ':'')+m.name+'</b>'+(m.position?'<br>'+m.position:'');
+  document.getElementById('v-phone').textContent=m.phone||'—';
+  document.getElementById('v-phone2').textContent=m.phone2||'—';
+  document.getElementById('v-lineid').textContent=m.lineId||'—';
+  // เก็บไว้ใช้ตอนแก้
+  window._m=m;
+  const s=document.getElementById('view-success');
+  if(justReg){s.textContent='✅ ลงทะเบียนสำเร็จ! ข้อมูลยืนยันแล้ว';s.style.display='block';}
+  else{s.style.display='none';}
+  go('step-view');
+}
+
+function startEdit(){
+  const m=window._m||{};
+  document.getElementById('e-phone').value=m.phone||'';
+  document.getElementById('e-phone2').value=m.phone2||'';
+  document.getElementById('e-lineid').value=m.lineId||'';
+  document.getElementById('e-pw').value='';
+  clr('edit-error');
+  go('step-edit');
+}
+
+async function doUpdate(){
+  clr('edit-error');
+  const phone=document.getElementById('e-phone').value.trim();
+  const phone2=document.getElementById('e-phone2').value.trim();
+  const lineId=document.getElementById('e-lineid').value.trim();
+  const pw=document.getElementById('e-pw').value.trim();
+  if(phone && !/^0\d{8,9}$/.test(phone)) return err('edit-error','เบอร์หลักไม่ถูกต้อง (0 นำ 9-10 หลัก)');
+  if(phone2 && !/^0\d{8,9}$/.test(phone2)) return err('edit-error','เบอร์สำรองไม่ถูกต้อง');
+  if(!/^\d{6}$/.test(pw)) return err('edit-error','กรุณาใส่รหัส 6 หลัก');
+  const r=await api({action:'update',phone,phone2,lineId,password:pw});
+  if(!r.ok){
+    if(r.error==='wrong_password') return err('edit-error','❌ รหัสผ่านไม่ถูกต้อง หากลืมรหัส กรุณา '+ADMIN);
+    return err('edit-error','❌ '+r.error);
+  }
+  showMember(r.member,false);
+  const s=document.getElementById('view-success');s.textContent='✅ บันทึกข้อมูลสำเร็จ';s.style.display='block';
+}
+
+boot();
+</script>
+</body>
+</html>
