@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RPCA60 Admin</title>
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;font-family:'Sarabun',sans-serif;}
+  body{background:#f0f4f8;min-height:100vh;padding:14px;}
+  .card{background:#fff;border-radius:16px;padding:18px 16px;max-width:520px;margin:0 auto;box-shadow:0 4px 20px rgba(0,0,0,.1);}
+  .header{text-align:center;margin-bottom:12px;}
+  .header h1{font-size:18px;color:#7A1E1E;font-weight:700;}
+  .header p{font-size:12px;color:#888;margin-top:2px;}
+  input{width:100%;padding:10px 12px;border:1.5px solid #ddd;border-radius:8px;font-size:15px;color:#333;}
+  input:focus{outline:none;border-color:#7A1E1E;}
+  .step{display:none;}.step.active{display:block;}
+  .loading{text-align:center;color:#888;font-size:14px;padding:30px 0;}
+  .alert{padding:11px 13px;border-radius:8px;font-size:14px;margin-top:10px;display:none;}
+  .alert-error{background:#fff0f0;color:#c0392b;border:1px solid #f5c6cb;}
+  .alert-success{background:#f0fff4;color:#27ae60;border:1px solid #c3e6cb;}
+  .alert-info{background:#f0f4ff;color:#1E3A5F;border:1px solid #c5d4f0;}
+  .count{font-size:12px;color:#888;margin:10px 0 6px;}
+  .row{border:1px solid #eee;border-radius:10px;padding:10px 12px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;}
+  .row .info{flex:1;min-width:0;}
+  .row .nm{font-weight:600;color:#333;font-size:14px;}
+  .row .sub{font-size:11px;color:#999;margin-top:2px;}
+  .badge{display:inline-block;font-size:10px;padding:1px 6px;border-radius:10px;margin-right:4px;margin-top:3px;}
+  .b-ver{background:#e6f7ec;color:#2C7A4B;}
+  .b-pw{background:#eaf1fb;color:#1E3A5F;}
+  .b-nopw{background:#fdeaea;color:#c0392b;}
+  .btn-reset{background:#7A1E1E;color:#fff;border:none;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;}
+  .btn-reset:active{opacity:.85;}
+  .btn-reload{width:100%;background:#eee;color:#555;border:none;border-radius:10px;padding:11px;font-size:14px;font-weight:600;cursor:pointer;margin-top:10px;}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="header">
+    <h1>🛡️ RPCA60 Admin</h1>
+    <p>หน้าจัดการสำหรับแอดมินเท่านั้น</p>
+  </div>
+
+  <div class="step active" id="step-loading"><div class="loading">⏳ กำลังตรวจสอบสิทธิ์...</div></div>
+
+  <div class="step" id="step-deny">
+    <div class="alert alert-error" style="display:block;">⛔ คุณไม่มีสิทธิ์เข้าถึงหน้านี้<br>หน้านี้สำหรับแอดมินเท่านั้น</div>
+  </div>
+
+  <div class="step" id="step-main">
+    <input type="text" id="search" placeholder="🔍 ค้นหาชื่อ..." autocomplete="off">
+    <div class="count" id="count"></div>
+    <div id="list"></div>
+    <div class="alert alert-success" id="ok"></div>
+    <div class="alert alert-error" id="err"></div>
+    <button class="btn-reload" onclick="loadList()">🔄 โหลดใหม่</button>
+  </div>
+</div>
+
+<script>
+const LIFF_ID     = '2013079956-j8W7A8Z6';  // LIFF แยกของหน้า Admin (endpoint = admin.html)
+const BACKEND_URL = 'https://script.google.com/macros/s/AKfycbwQpiPxazbEp-LIitBz1o97F2-hmFtW8cefKGC2595O7d_qkFi0SVv-hnF7BnlzoJW-/exec';
+
+let ACCESS_TOKEN = '';
+let ALL = [];
+
+function go(id){document.querySelectorAll('.step').forEach(s=>s.classList.remove('active'));document.getElementById(id).classList.add('active');}
+function show(id,m,type){const e=document.getElementById(id);e.className='alert alert-'+type;e.textContent=m;e.style.display='block';setTimeout(()=>{e.style.display='none';},3000);}
+
+async function api(payload){
+  payload.accessToken = ACCESS_TOKEN;
+  const res = await fetch(BACKEND_URL,{method:'POST',body:JSON.stringify(payload)});
+  return res.json();
+}
+
+async function boot(){
+  try{
+    await liff.init({liffId:LIFF_ID});
+    if(!liff.isLoggedIn()){ liff.login(); return; }
+    ACCESS_TOKEN = liff.getAccessToken();
+  }catch(e){ go('step-deny'); return; }
+
+  const a = await api({action:'adminAuth'});
+  if(!a.ok || !a.admin){ go('step-deny'); return; }
+  go('step-main');
+  loadList();
+}
+
+async function loadList(){
+  const r = await api({action:'adminList'});
+  if(!r.ok){ return show('err','โหลดรายชื่อไม่สำเร็จ','error'); }
+  ALL = r.members;
+  render();
+}
+
+function render(){
+  const q = document.getElementById('search').value.trim().toLowerCase();
+  const rows = ALL.filter(m => !q || m.name.toLowerCase().includes(q) || (m.displayName||'').toLowerCase().includes(q));
+  document.getElementById('count').textContent = `ลงทะเบียนทั้งหมด ${ALL.length} คน` + (q?` (ตรงกับคำค้น ${rows.length})`:'');
+  const list = document.getElementById('list');
+  if(rows.length===0){ list.innerHTML='<div class="loading">ไม่พบรายชื่อ</div>'; return; }
+  list.innerHTML = rows.map(m=>{
+    const badges = (m.verified?'<span class="badge b-ver">✅ ยืนยันแล้ว</span>':'')
+      + (m.hasPassword?'<span class="badge b-pw">🔑 มีรหัส</span>':'<span class="badge b-nopw">⚠️ ยังไม่ตั้งรหัส</span>');
+    const sub = (m.displayName?('LINE: '+m.displayName+' · '):'') ;
+    return `<div class="row">
+      <div class="info">
+        <div class="nm">${esc(m.name)}</div>
+        <div class="sub">${esc(sub)}</div>
+        <div>${badges}</div>
+      </div>
+      ${m.hasPassword?`<button class="btn-reset" onclick="resetPw('${esc(m.name).replace(/'/g,"\\'")}')">🔑 รีเซ็ตรหัส</button>`:''}
+    </div>`;
+  }).join('');
+}
+
+function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+
+async function resetPw(name){
+  if(!confirm(`ยืนยันรีเซ็ตรหัสของ "${name}"?\n\nรหัสเดิมจะถูกล้าง เขาต้องตั้งรหัสใหม่ตอนเปิดเมนูลงทะเบียนครั้งหน้า`)) return;
+  const r = await api({action:'adminReset',name:name});
+  if(!r.ok){ return show('err','รีเซ็ตไม่สำเร็จ: '+(r.error||''),'error'); }
+  show('ok',`✅ รีเซ็ตรหัสของ "${name}" แล้ว`,'success');
+  loadList();
+}
+
+document.getElementById('search').addEventListener('input',render);
+boot();
+</script>
+</body>
+</html>
