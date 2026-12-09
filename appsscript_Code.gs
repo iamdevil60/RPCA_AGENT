@@ -1,0 +1,451 @@
+/************************************************************
+ * RPCA60 — ระบบลงทะเบียน + แก้ไขข้อมูล (Apps Script Backend)
+ * ----------------------------------------------------------
+ * วิธีติดตั้ง:
+ *   1) เปิด Google Sheet "edit RPCA_TUM"
+ *   2) เมนู Extensions > Apps Script
+ *   3) วางโค้ดนี้ทับ Code.gs
+ *   4) ตั้ง Script Property: SALT (สุ่มข้อความลับยาวๆ)  **จำเป็น**
+ *        - รัน setupSalt() ครั้งเดียว (gen อัตโนมัติ) หรือ
+ *        - Project Settings > Script Properties > Add: SALT = <ข้อความลับ>
+ *   5) Deploy > New deployment > Web app
+ *        - Execute as: Me
+ *        - Who has access: Anyone
+ *      คัดลอก Web app URL ไปใช้เป็น backend ของหน้า GitHub Pages
+ *
+ * ความปลอดภัย:
+ *   - ทุก action ที่แตะข้อมูลคน ต้องส่ง accessToken ของ LIFF มาด้วย
+ *   - backend เอา token ไปยืนยันกับ LINE จริง (verify) แล้วดึง UID จาก LINE
+ *     => ปลอม UID ไม่ได้
+ *   - รหัส 6 หลัก เก็บเป็น hash (SHA-256 + SALT + UID) ไม่เก็บตัวจริง
+ ************************************************************/
+
+// ====== CONFIG ======
+var MEMBER_SHEET   = 'ชีต1';          // ตารางสมาชิก
+var REGISTRY_SHEET = 'UID_Registry';  // ตารางผูก UID
+var VERIFIED_SHEET = 'VerifiedMembers'; // ตารางเล็ก (ชื่อที่ verified) ให้ #โทร อ่าน
+var LINE_LOGIN_CHANNEL_ID = '2013079956'; // LINE Login channel ID (RPCA60 ลงทะเบียน)
+var SHEET_ID = '1aKgcbAi9PlZxxjfpLY8Gf5MxbYjKfu-H_0QhPzXPtCk'; // Google Sheet "edit RPCA_TUM"
+
+// คอลัมน์ในตารางสมาชิก (header ตรงตามชีต)
+var COL_NAME   = 'name';
+var COL_RANK   = 'rank';
+var COL_PHONE  = 'phone';
+var COL_PHONE2 = 'โทรศัพท์(สำรอง)';
+var COL_LINEID = 'id Line';
+var COL_POSITION = 'position';
+var COL_UID    = 'uid';
+
+// ====== ENTRY POINTS ======
+function doGet(e)  { return handle(e, (e && e.parameter) ? e.parameter : {}); }
+function doPost(e) {
+  var body = {};
+  try { body = JSON.parse(e.postData.contents); } catch (err) { body = {}; }
+  return handle(e, body);
+}
+
+function handle(e, p) {
+  var action = p.action || '';
+  var out;
+  try {
+    switch (action) {
+      case 'list':      out = actionList(); break;
+      case 'status':    out = actionStatus(p); break;
+      case 'checkName': out = actionCheckName(p); break;
+      case 'register':  out = actionRegister(p); break;
+      case 'getMember': out = actionGetMember(p); break;
+      case 'update':    out = actionUpdate(p); break;
+      case 'adminAuth':  out = actionAdminAuth(p); break;
+      case 'adminList':  out = actionAdminList(p); break;
+      case 'adminReset': out = actionAdminReset(p); break;
+      default:          out = { ok: false, error: 'unknown_action' };
+    }
+  } catch (err) {
+    out = { ok: false, error: 'server_error', detail: String(err) };
+  }
+  return json(out);
+}
+
+function json(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ====== SHEET HELPERS ======
+function ss() { return SpreadsheetApp.getActiveSpreadsheet(); }
+
+function getSheetData(name) {
+  var sh = ss().getSheetByName(name);
+  if (!sh) throw new Error('sheet not found: ' + name);
+  var values = sh.getDataRange().getValues();
+  var headers = values.shift().map(function (h) { return String(h).trim(); });
+  return { sh: sh, headers: headers, rows: values };
+}
+
+function colIndex(headers, name) {
+  for (var i = 0; i < headers.length; i++) if (headers[i] === name) return i;
+  return -1;
+}
+
+// ====== LINE TOKEN VERIFY ======
+// ยืนยัน accessToken ของ LIFF กับ LINE แล้วคืน UID จริง (ปลอมไม่ได้)
+function verifyToken(accessToken) {
+  if (!accessToken) throw new Error('no_token');
+  // 1) verify ว่า token ออกให้ channel ของเราและยังไม่หมดอายุ
+  var vr = UrlFetchApp.fetch(
+    'https://api.line.me/oauth2/v2.1/verify?access_token=' + encodeURIComponent(accessToken),
+    { muteHttpExceptions: true });
+  if (vr.getResponseCode() !== 200) throw new Error('token_invalid');
+  var v = JSON.parse(vr.getContentText());
+  if (String(v.client_id) !== String(LINE_LOGIN_CHANNEL_ID)) throw new Error('token_wrong_channel');
+  if (Number(v.expires_in) <= 0) throw new Error('token_expired');
+  // 2) ดึง profile (UID + ชื่อ)
+  var pr = UrlFetchApp.fetch('https://api.line.me/v2/profile', {
+    headers: { Authorization: 'Bearer ' + accessToken },
+    muteHttpExceptions: true
+  });
+  if (pr.getResponseCode() !== 200) throw new Error('profile_failed');
+  var prof = JSON.parse(pr.getContentText());
+  return { uid: prof.userId, displayName: prof.displayName || '', picture: prof.pictureUrl || '' };
+}
+
+// ====== PASSWORD HASH ======
+function getSalt() {
+  var s = PropertiesService.getScriptProperties().getProperty('SALT');
+  if (!s) throw new Error('SALT_not_set');
+  return s;
+}
+function hashPassword(uid, password) {
+  var raw = getSalt() + '|' + uid + '|' + String(password);
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+  return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+}
+// รัน 1 ครั้งเพื่อสร้าง SALT อัตโนมัติ (ถ้ายังไม่มี)
+function setupSalt() {
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('SALT')) {
+    props.setProperty('SALT', Utilities.getUuid() + Utilities.getUuid());
+  }
+  return props.getProperty('SALT') ? 'SALT ready' : 'failed';
+}
+
+// ====== REGISTRY HELPERS ======
+// คืน sheet object + ตำแหน่งคอลัมน์ (เพิ่มคอลัมน์ที่ขาดอัตโนมัติ)
+function getRegistry() {
+  var sh = ss().getSheetByName(REGISTRY_SHEET);
+  if (!sh) { sh = ss().insertSheet(REGISTRY_SHEET); sh.appendRow(['userId']); }
+  var headers = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0]
+                  .map(function (h) { return String(h).trim(); });
+  var need = ['userId', 'registeredName', 'passwordHash', 'verified', 'confirmedAt', 'displayName'];
+  need.forEach(function (c) {
+    if (headers.indexOf(c) === -1) {
+      sh.getRange(1, headers.length + 1).setValue(c);
+      headers.push(c);
+    }
+  });
+  return { sh: sh, headers: headers };
+}
+
+function registryFindByUid(reg, uid) {
+  var last = reg.sh.getLastRow();
+  if (last < 2) return null;
+  var uidCol = reg.headers.indexOf('userId') + 1;
+  var vals = reg.sh.getRange(2, uidCol, last - 1, 1).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i][0]) === String(uid)) return 2 + i; // row number
+  }
+  return null;
+}
+
+function registryRowObj(reg, rowNum) {
+  var vals = reg.sh.getRange(rowNum, 1, 1, reg.headers.length).getValues()[0];
+  var o = {};
+  reg.headers.forEach(function (h, i) { o[h] = vals[i]; });
+  o._row = rowNum;
+  return o;
+}
+
+// หา UID อื่นที่ผูกชื่อนี้อยู่แล้ว (กันแย่งชื่อ)
+function registryFindByName(reg, name) {
+  var last = reg.sh.getLastRow();
+  if (last < 2) return null;
+  var nameCol = reg.headers.indexOf('registeredName') + 1;
+  var vals = reg.sh.getRange(2, nameCol, last - 1, 1).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i][0]).trim() === String(name).trim()) return 2 + i;
+  }
+  return null;
+}
+
+function setRegistryCell(reg, rowNum, col, value) {
+  var idx = reg.headers.indexOf(col);
+  if (idx === -1) return;
+  reg.sh.getRange(rowNum, idx + 1).setValue(value);
+}
+
+// ====== VerifiedMembers (sheet เล็กให้ #โทร อ่าน) ======
+function upsertVerified(name) {
+  var sh = ss().getSheetByName(VERIFIED_SHEET);
+  if (!sh) { sh = ss().insertSheet(VERIFIED_SHEET); sh.appendRow(['name', 'verifiedAt']); }
+  var last = sh.getLastRow();
+  var names = last >= 2 ? sh.getRange(2, 1, last - 1, 1).getValues() : [];
+  for (var i = 0; i < names.length; i++) {
+    if (String(names[i][0]).trim() === String(name).trim()) return; // มีแล้ว
+  }
+  sh.appendRow([name, new Date()]);
+}
+
+// ====== MEMBER HELPERS ======
+function memberFindByName(data, name) {
+  var ci = colIndex(data.headers, COL_NAME);
+  for (var r = 0; r < data.rows.length; r++) {
+    if (String(data.rows[r][ci]).trim() === String(name).trim()) return r; // index ใน rows
+  }
+  return -1;
+}
+function memberObj(data, rowIdx) {
+  var o = {};
+  data.headers.forEach(function (h, i) { o[h] = data.rows[rowIdx][i]; });
+  o._rowNum = rowIdx + 2; // +2 (header + 0-based)
+  return o;
+}
+
+// ====== ACTIONS ======
+
+// รายชื่อทั้งหมด (dropdown)
+function actionList() {
+  var data = getSheetData(MEMBER_SHEET);
+  var ciName = colIndex(data.headers, COL_NAME);
+  var ciRank = colIndex(data.headers, COL_RANK);
+  var list = [];
+  for (var r = 0; r < data.rows.length; r++) {
+    var nm = String(data.rows[r][ciName] || '').trim();
+    if (!nm) continue;
+    list.push({ name: nm, rank: ciRank >= 0 ? String(data.rows[r][ciRank] || '').trim() : '' });
+  }
+  return { ok: true, members: list };
+}
+
+// สถานะของผู้ล็อกอิน: เคยลงทะเบียนหรือยัง
+function actionStatus(p) {
+  var who = verifyToken(p.accessToken);
+  var reg = getRegistry();
+  var rowNum = registryFindByUid(reg, who.uid);
+  if (!rowNum) return { ok: true, registered: false, displayName: who.displayName };
+  var o = registryRowObj(reg, rowNum);
+  // "ลงทะเบียนสมบูรณ์" = ต้องมีรหัสผ่านแล้วเท่านั้น (คนจากระบบเก่ามีชื่อแต่ไม่มีรหัส → ให้ไปตั้งรหัสก่อน)
+  return {
+    ok: true,
+    registered: !!String(o.passwordHash).trim(),
+    name: String(o.registeredName).trim(),
+    verified: String(o.verified) === 'true' || o.verified === true,
+    displayName: who.displayName
+  };
+}
+
+// เช็คว่าชื่อนี้ว่างไหม (ก่อนลงทะเบียน)
+function actionCheckName(p) {
+  var who = verifyToken(p.accessToken);
+  var reg = getRegistry();
+  var owner = registryFindByName(reg, p.name);
+  if (owner) {
+    var o = registryRowObj(reg, owner);
+    var mine = String(o.userId) === String(who.uid);
+    return { ok: true, available: mine, alreadyYours: mine };
+  }
+  return { ok: true, available: true, alreadyYours: false };
+}
+
+// ลงทะเบียนครั้งแรก: ผูก UID↔ชื่อ + ตั้งรหัส
+function actionRegister(p) {
+  var who = verifyToken(p.accessToken);
+  var name = String(p.name || '').trim();
+  var pwd  = String(p.password || '').trim();
+  if (!name) return { ok: false, error: 'no_name' };
+  if (!/^\d{6}$/.test(pwd)) return { ok: false, error: 'bad_password' };
+
+  var data = getSheetData(MEMBER_SHEET);
+  var mIdx = memberFindByName(data, name);
+  if (mIdx === -1) return { ok: false, error: 'name_not_in_sheet' };
+
+  var reg = getRegistry();
+
+  // ชื่อนี้ถูกจองโดย UID อื่นหรือยัง
+  var owner = registryFindByName(reg, name);
+  if (owner) {
+    var oo = registryRowObj(reg, owner);
+    if (String(oo.userId) !== String(who.uid)) return { ok: false, error: 'name_taken' };
+  }
+  // UID นี้ผูกชื่ออื่นไว้แล้วหรือยัง
+  var myRow = registryFindByUid(reg, who.uid);
+  if (myRow) {
+    var mo = registryRowObj(reg, myRow);
+    if (String(mo.registeredName).trim() && String(mo.registeredName).trim() !== name) {
+      return { ok: false, error: 'uid_has_other_name', current: String(mo.registeredName).trim() };
+    }
+  }
+
+  var hash = hashPassword(who.uid, pwd);
+  var now = new Date();
+  if (!myRow) {
+    // สร้างแถวใหม่
+    var rowArr = new Array(reg.headers.length).fill('');
+    rowArr[reg.headers.indexOf('userId')] = who.uid;
+    rowArr[reg.headers.indexOf('registeredName')] = name;
+    rowArr[reg.headers.indexOf('passwordHash')] = hash;
+    rowArr[reg.headers.indexOf('verified')] = 'true';
+    rowArr[reg.headers.indexOf('confirmedAt')] = now;
+    rowArr[reg.headers.indexOf('displayName')] = who.displayName;
+    reg.sh.appendRow(rowArr);
+  } else {
+    setRegistryCell(reg, myRow, 'registeredName', name);
+    setRegistryCell(reg, myRow, 'passwordHash', hash);
+    setRegistryCell(reg, myRow, 'verified', 'true');
+    setRegistryCell(reg, myRow, 'confirmedAt', now);
+    setRegistryCell(reg, myRow, 'displayName', who.displayName);
+  }
+
+  // เขียน uid ลงตารางสมาชิก + VerifiedMembers
+  var ci_uid = colIndex(data.headers, COL_UID);
+  if (ci_uid >= 0) data.sh.getRange(mIdx + 2, ci_uid + 1).setValue(who.uid);
+  // ติ๊ก verified ลงชีตสมาชิกตรง ๆ เพื่อให้ #โทร ใน n8n อ่านไปแสดง ✅ ได้เลย (ไม่ต้องเรียก API เพิ่ม)
+  var ci_ver = colIndex(data.headers, 'verified');
+  if (ci_ver === -1) {
+    data.sh.getRange(1, data.headers.length + 1).setValue('verified');
+    data.headers.push('verified');
+    ci_ver = data.headers.length - 1;
+  }
+  data.sh.getRange(mIdx + 2, ci_ver + 1).setValue('✅ ยืนยันข้อมูลแล้ว');
+  upsertVerified(name);
+
+  return { ok: true, member: publicMember(data, mIdx) };
+}
+
+// ดึงข้อมูลของผู้ล็อกอิน (โหมดแก้ไข)
+function actionGetMember(p) {
+  var who = verifyToken(p.accessToken);
+  var reg = getRegistry();
+  var rowNum = registryFindByUid(reg, who.uid);
+  if (!rowNum) return { ok: false, error: 'not_registered' };
+  var o = registryRowObj(reg, rowNum);
+  var name = String(o.registeredName).trim();
+  if (!name) return { ok: false, error: 'not_registered' };
+
+  var data = getSheetData(MEMBER_SHEET);
+  var mIdx = memberFindByName(data, name);
+  if (mIdx === -1) return { ok: false, error: 'member_missing' };
+  return { ok: true, name: name, member: publicMember(data, mIdx) };
+}
+
+// อัปเดตข้อมูล (ต้องใส่รหัสถูก)
+function actionUpdate(p) {
+  var who = verifyToken(p.accessToken);
+  var pwd = String(p.password || '').trim();
+  var reg = getRegistry();
+  var rowNum = registryFindByUid(reg, who.uid);
+  if (!rowNum) return { ok: false, error: 'not_registered' };
+  var o = registryRowObj(reg, rowNum);
+  var name = String(o.registeredName).trim();
+  if (!name) return { ok: false, error: 'not_registered' };
+
+  // ตรวจรหัส
+  if (hashPassword(who.uid, pwd) !== String(o.passwordHash)) {
+    return { ok: false, error: 'wrong_password' };
+  }
+
+  var data = getSheetData(MEMBER_SHEET);
+  var mIdx = memberFindByName(data, name);
+  if (mIdx === -1) return { ok: false, error: 'member_missing' };
+  var rowNumSheet = mIdx + 2;
+
+  // อัปเดตเฉพาะช่องที่แก้ได้ (ใส่ ' นำเบอร์ กัน 0 หาย)
+  var updates = {};
+  if (p.phone  !== undefined) updates[COL_PHONE]  = p.phone  ? "'" + String(p.phone).replace(/\D/g, '')  : '';
+  if (p.phone2 !== undefined) updates[COL_PHONE2] = p.phone2 ? "'" + String(p.phone2).replace(/\D/g, '') : '';
+  if (p.lineId !== undefined) updates[COL_LINEID] = String(p.lineId).trim();
+
+  Object.keys(updates).forEach(function (col) {
+    var ci = colIndex(data.headers, col);
+    if (ci >= 0) data.sh.getRange(rowNumSheet, ci + 1).setValue(updates[col]);
+  });
+
+  return { ok: true, member: publicMember(getSheetData(MEMBER_SHEET), mIdx) };
+}
+
+// ====== ADMIN (เฉพาะ ADMIN_UID) ======
+function getAdminUid() { return PropertiesService.getScriptProperties().getProperty('ADMIN_UID') || ''; }
+function requireAdmin(accessToken) {
+  var who = verifyToken(accessToken);
+  if (!getAdminUid()) throw new Error('admin_not_setup');
+  if (String(who.uid) !== String(getAdminUid())) throw new Error('not_admin');
+  return who;
+}
+// one-off: ตั้ง ADMIN_UID = uid ของคนที่ลงทะเบียนแถวแรก (รันครั้งเดียวตอนตั้งค่า)
+function setupAdminFromFirstReg() {
+  var reg = getRegistry();
+  var last = reg.sh.getLastRow();
+  if (last < 2) return 'no registrant yet';
+  var ci = reg.headers.indexOf('userId');
+  var uid = String(reg.sh.getRange(2, ci + 1).getValue()).trim();
+  if (!uid) return 'first row has no uid';
+  PropertiesService.getScriptProperties().setProperty('ADMIN_UID', uid);
+  Logger.log('ADMIN_UID set to ' + uid);
+  return 'ADMIN_UID set';
+}
+
+// เช็คว่าเป็นแอดมินไหม
+function actionAdminAuth(p) {
+  var who = requireAdmin(p.accessToken);
+  return { ok: true, admin: true, displayName: who.displayName };
+}
+
+// รายชื่อคนที่ลงทะเบียนทั้งหมด (สำหรับหน้าแอดมิน)
+function actionAdminList(p) {
+  requireAdmin(p.accessToken);
+  var reg = getRegistry();
+  var last = reg.sh.getLastRow();
+  var out = [];
+  function ci(n) { return reg.headers.indexOf(n); }
+  if (last >= 2) {
+    var vals = reg.sh.getRange(2, 1, last - 1, reg.headers.length).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      var name = String(vals[i][ci('registeredName')] || '').trim();
+      if (!name) continue;
+      out.push({
+        name: name,
+        displayName: String(vals[i][ci('displayName')] || ''),
+        hasPassword: !!String(vals[i][ci('passwordHash')] || '').trim(),
+        verified: String(vals[i][ci('verified')]) === 'true' || vals[i][ci('verified')] === true
+      });
+    }
+  }
+  out.sort(function (a, b) { return a.name.localeCompare(b.name, 'th'); });
+  return { ok: true, count: out.length, members: out };
+}
+
+// รีเซ็ตรหัสผ่านของคน (ล้าง passwordHash → เขาตั้งใหม่ตอนเปิดเมนูลงทะเบียน)
+function actionAdminReset(p) {
+  requireAdmin(p.accessToken);
+  var name = String(p.name || '').trim();
+  if (!name) return { ok: false, error: 'no_name' };
+  var reg = getRegistry();
+  var rowNum = registryFindByName(reg, name);
+  if (!rowNum) return { ok: false, error: 'not_found' };
+  setRegistryCell(reg, rowNum, 'passwordHash', '');
+  return { ok: true, name: name };
+}
+
+// ส่งเฉพาะฟิลด์ที่โชว์ได้ (ตัด ' นำเบอร์ออก)
+function publicMember(data, mIdx) {
+  var o = memberObj(data, mIdx);
+  function clean(v) { return String(v || '').replace(/^'/, ''); }
+  return {
+    name:     clean(o[COL_NAME]),
+    rank:     clean(o[COL_RANK]),
+    position: clean(o[COL_POSITION]),
+    phone:    clean(o[COL_PHONE]).replace(/\D/g, ''),
+    phone2:   clean(o[COL_PHONE2]).replace(/\D/g, ''),
+    lineId:   clean(o[COL_LINEID])
+  };
+}
