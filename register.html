@@ -94,9 +94,9 @@
   <div class="step" id="step-edit">
     <div class="section-title">✏️ แก้ไขข้อมูล</div>
     <label>เบอร์โทรหลัก</label>
-    <input type="tel" id="e-phone" maxlength="10" inputmode="numeric" placeholder="0812345678">
+    <input type="text" id="e-phone" maxlength="10" inputmode="numeric" pattern="[0-9]*" placeholder="0812345678">
     <label>เบอร์โทรสำรอง</label>
-    <input type="tel" id="e-phone2" maxlength="10" inputmode="numeric" placeholder="0812345678">
+    <input type="text" id="e-phone2" maxlength="10" inputmode="numeric" pattern="[0-9]*" placeholder="0812345678">
     <label>Line ID</label>
     <input type="text" id="e-lineid" placeholder="@lineid">
 
@@ -126,6 +126,7 @@ let MODE = 'register';            // register | edit (จาก ?mode=)
 let ACCESS_TOKEN = '';
 let ALL_MEMBERS = [];
 let pickedName = '';
+let PRE_NAME = '';
 const ADMIN = 'ติดต่อ admin (หางปลา)';
 
 function go(id){document.querySelectorAll('.step').forEach(s=>s.classList.remove('active'));document.getElementById(id).classList.add('active');}
@@ -149,19 +150,27 @@ async function boot(){
     ACCESS_TOKEN = liff.getAccessToken();
   }catch(e){ msg('เชื่อมต่อ LINE ไม่สำเร็จ: '+e,'error'); return; }
 
-  if(MODE==='edit'){ loadEdit(); }
+  // เช็คสถานะก่อนเสมอ: มีรหัสผ่านแล้ว = แก้ไขได้ / ยังไม่มี = ต้องลงทะเบียน(ตั้งรหัส)
+  const st = await api({action:'status'});
+  PRE_NAME = (st && st.name) ? st.name : '';
+  if(st.ok && st.registered){ loadEdit(); }
   else{ loadRegister(); }
 }
 
 /* ---------- REGISTER ---------- */
 async function loadRegister(){
-  // ถ้าเคยลงทะเบียนแล้ว → ไปหน้าแสดงข้อมูลเลย
-  const st = await api({action:'status'});
-  if(st.ok && st.registered){ return loadEdit(); }
   const r = await api({action:'list'});
   if(!r.ok){ return msg('โหลดรายชื่อไม่สำเร็จ','error'); }
   ALL_MEMBERS = r.members;
   go('step-pick');
+  // ถ้าเคยลงทะเบียนชื่อไว้แล้ว (ระบบเก่า) แต่ยังไม่ตั้งรหัส → เติมชื่อให้เลย
+  if(PRE_NAME){
+    pickedName = PRE_NAME;
+    document.getElementById('name-search').value = PRE_NAME;
+    const pk=document.getElementById('picked');
+    pk.innerHTML='ชื่อของคุณ: <b>'+PRE_NAME+'</b>';pk.style.display='block';
+    document.getElementById('pick-next').style.display='block';
+  }
 }
 
 const searchEl = ()=>document.getElementById('name-search');
