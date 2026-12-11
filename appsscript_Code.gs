@@ -59,6 +59,8 @@ function handle(e, p) {
       case 'adminList':  out = actionAdminList(p); break;
       case 'adminReset': out = actionAdminReset(p); break;
       case 'access':     out = actionAccess(p); break;
+      case 'eventCreate': out = actionEventCreate(p); break;
+      case 'eventList':   out = actionEventList(p); break;
       default:          out = { ok: false, error: 'unknown_action' };
     }
   } catch (err) {
@@ -474,6 +476,124 @@ function actionAccess(p) {
   }
   var black = (name || uid) ? isBlacklisted(name, uid) : false;
   return { ok: true, registered: registered, blacklisted: black, name: name };
+}
+
+// ====== EVENTS (ระบบงาน/กิจกรรมรุ่น) ======
+// ชีต events: id, createdByUid, createdByName, type, title, detail,
+//             dateStart, dateEnd, time, location, mapUrl, contact, imageUrl, status, createdAt
+var EVENT_SHEET = 'events';
+var EVENT_COLS = ['id', 'createdByUid', 'createdByName', 'type', 'title', 'detail',
+  'dateStart', 'dateEnd', 'time', 'location', 'mapUrl', 'contact', 'imageUrl', 'status', 'createdAt'];
+
+function getEventSheet() {
+  var sh = ss().getSheetByName(EVENT_SHEET);
+  if (!sh) { sh = ss().insertSheet(EVENT_SHEET); sh.appendRow(EVENT_COLS); return { sh: sh, headers: EVENT_COLS.slice() }; }
+  var headers = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0]
+                  .map(function (h) { return String(h).trim(); });
+  EVENT_COLS.forEach(function (c) {
+    if (headers.indexOf(c) === -1) { sh.getRange(1, headers.length + 1).setValue(c); headers.push(c); }
+  });
+  return { sh: sh, headers: headers };
+}
+
+function todayBKK() {
+  return Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd');
+}
+
+// สร้างงานใหม่ (ต้องมี accessToken เพื่อรู้ว่าใครสร้าง)
+function actionEventCreate(p) {
+  var prof = verifyToken(p.accessToken); // ปลอม uid ไม่ได้
+  var ev = getEventSheet();
+  var now = Utilities.formatDate(new Date(), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm:ss");
+  var id = 'EV' + new Date().getTime();
+  var rec = {
+    id: id,
+    createdByUid: prof.uid,
+    createdByName: String(p.createdByName || prof.displayName || '').trim(),
+    type: String(p.type || '').trim(),
+    title: String(p.title || '').trim(),
+    detail: String(p.detail || '').trim(),
+    dateStart: String(p.dateStart || '').trim(),
+    dateEnd: String(p.dateEnd || '').trim(),
+    time: String(p.time || '').trim(),
+    location: String(p.location || '').trim(),
+    mapUrl: String(p.mapUrl || '').trim(),
+    contact: String(p.contact || '').trim(),
+    imageUrl: String(p.imageUrl || '').trim(),
+    status: 'active',
+    createdAt: now
+  };
+  if (!rec.title) return { ok: false, error: 'no_title' };
+  if (!rec.dateStart) return { ok: false, error: 'no_date' };
+  var row = ev.headers.map(function (h) { return rec.hasOwnProperty(h) ? rec[h] : ''; });
+  ev.sh.appendRow(row);
+  return { ok: true, id: id };
+}
+
+// คืนรายการงาน เรียงตามวันที่
+//  - default: งานที่ยังไม่ผ่าน (dateEnd/dateStart >= วันนี้)
+//  - p.date = 'YYYY-MM-DD' : เฉพาะงานของวันนั้น (ใช้ทำ digest)
+//  - p.all = '1' : ทั้งหมด
+function actionEventList(p) {
+  var ev = getEventSheet();
+  var last = ev.sh.getLastRow();
+  var today = todayBKK();
+  var wantDate = String((p && p.date) || '').trim();
+  var all = String((p && p.all) || '') === '1';
+  var out = [];
+  if (last >= 2) {
+    var vals = ev.sh.getRange(2, 1, last - 1, ev.headers.length).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      var o = {};
+      ev.headers.forEach(function (h, j) { o[h] = String(vals[i][j] || '').trim(); });
+      if (!o.title) continue;
+      if (String(o.status) === 'deleted') continue;
+      var ds = o.dateStart, de = o.dateEnd || o.dateStart;
+      if (wantDate) {
+        // งานที่ครอบคลุมวันนั้น (ds <= wantDate <= de)
+        if (!(ds <= wantDate && wantDate <= de)) continue;
+      } else if (!all) {
+        // ยังไม่ผ่าน: วันสิ้นสุด >= วันนี้
+        if (de < today) continue;
+      }
+      out.push(o);
+    }
+  }
+  out.sort(function (a, b) { return (a.dateStart < b.dateStart) ? -1 : (a.dateStart > b.dateStart ? 1 : 0); });
+  return { ok: true, today: today, count: out.length, events: out };
+}
+
+// รันครั้งเดียวในตัวแก้ไข Apps Script: สร้างชีต events + ใส่งานแต่งตัวอย่างจริง
+function seedFirstEvent() {
+  var ev = getEventSheet();
+  // กันซ้ำ: ถ้ามีงานนี้แล้วไม่ใส่อีก
+  var last = ev.sh.getLastRow();
+  if (last >= 2) {
+    var titles = ev.sh.getRange(2, ev.headers.indexOf('title') + 1, last - 1, 1).getValues();
+    for (var i = 0; i < titles.length; i++) {
+      if (String(titles[i][0]).indexOf('ปาล์มมี่') !== -1) return 'already seeded';
+    }
+  }
+  var rec = {
+    id: 'EV' + new Date().getTime(),
+    createdByUid: 'seed',
+    createdByName: 'ระบบ',
+    type: 'งานมงคลสมรส',
+    title: 'พ.ต.ท.ภานุพงศ์ ชมดารา (เกตุ) ❤️ ประวีณา ยอดเยี่ยม (ปาล์มมี่)',
+    detail: '🕗 08.09 น. พิธีหมั้น\n🕙 10.09 น. พิธีมงคลสมรส\n🍽️ 12.00 น. รับประทานอาหารเที่ยง (บุฟเฟต์)',
+    dateStart: '2026-12-12',
+    dateEnd: '2026-12-12',
+    time: '08.09 น.',
+    location: 'โพธาลัย กรุงเทพฯ (CHILL OUT ROOM) PHOTHALAI BANGKOK',
+    mapUrl: 'https://maps.app.goo.gl/s7ARCJC5oYSi86n89',
+    contact: '',
+    imageUrl: '',
+    status: 'active',
+    createdAt: Utilities.formatDate(new Date(), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm:ss")
+  };
+  var row = ev.headers.map(function (h) { return rec.hasOwnProperty(h) ? rec[h] : ''; });
+  ev.sh.appendRow(row);
+  return 'seeded: ' + rec.title;
 }
 
 // ส่งเฉพาะฟิลด์ที่โชว์ได้ (ตัด ' นำเบอร์ออก)
