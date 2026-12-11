@@ -624,6 +624,43 @@ function actionEventDigest(p) {
   return { ok: true, send: true, today: today, events: evs };
 }
 
+// รันครั้งเดียวในตัวแก้ไข Apps Script: ใส่งานแต่งจริง (เกตุ & ปาล์มมี่) โดยผู้สร้าง = ภานุภัท กิตติพันธ์
+// ค้น uid จากชื่อใน UID_Registry เอง (ไม่ hardcode uid ลงโค้ด)
+function addRealWedding() {
+  var ev = getEventSheet();
+  var last = ev.sh.getLastRow();
+  if (last >= 2) {
+    var titles = ev.sh.getRange(2, ev.headers.indexOf('title') + 1, last - 1, 1).getValues();
+    for (var i = 0; i < titles.length; i++) {
+      if (String(titles[i][0]).indexOf('ปาล์มมี่') !== -1) return 'already added';
+    }
+  }
+  var CREATOR_NAME = 'ภานุภัท กิตติพันธ์';
+  var reg = getRegistry();
+  var rowNum = registryFindByName(reg, CREATOR_NAME);
+  var uid = rowNum ? String(registryRowObj(reg, rowNum).userId || '') : '';
+  var rec = {
+    id: 'EV' + new Date().getTime(),
+    createdByUid: uid,
+    createdByName: CREATOR_NAME,
+    type: 'งานมงคลสมรส',
+    title: 'พ.ต.ท.ภานุพงศ์ ชมดารา (เกตุ) ❤️ ประวีณา ยอดเยี่ยม (ปาล์มมี่)',
+    detail: '🕗 08.09 น. พิธีหมั้น\n🕙 10.09 น. พิธีมงคลสมรส\n🍽️ 12.00 น. รับประทานอาหารเที่ยง (บุฟเฟต์)',
+    dateStart: '2026-12-12',
+    dateEnd: '2026-12-12',
+    time: '08.09 น.',
+    location: 'โพธาลัย กรุงเทพฯ (CHILL OUT ROOM) PHOTHALAI BANGKOK',
+    mapUrl: 'https://maps.app.goo.gl/s7ARCJC5oYSi86n89',
+    contact: '',
+    imageUrl: '',
+    status: 'active',
+    createdAt: Utilities.formatDate(new Date(), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm:ss")
+  };
+  var row = ev.headers.map(function (h) { return rec.hasOwnProperty(h) ? rec[h] : ''; });
+  ev.sh.appendRow(row);
+  return 'added wedding, creator uid found: ' + (uid ? 'yes' : 'NO(name not in registry)');
+}
+
 // รันครั้งเดียวในตัวแก้ไข Apps Script: ล้างงานทั้งหมด แล้วใส่งาน "ทดสอบระบบ" (mockup)
 function resetEventsToMock() {
   var ev = getEventSheet();
