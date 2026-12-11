@@ -569,6 +569,26 @@ function actionEventList(p) {
     }
   }
   out.sort(function (a, b) { return (a.dateStart < b.dateStart) ? -1 : (a.dateStart > b.dateStart ? 1 : 0); });
+  // แปลง createdByUid เป็นชื่อจริงในรุ่น (ถ้าลงทะเบียน) → field creator
+  if (out.length) {
+    var reg = getRegistry();
+    var lastR = reg.sh.getLastRow();
+    var uidName = {};
+    if (lastR >= 2) {
+      var uidCol = reg.headers.indexOf('userId');
+      var nameCol = reg.headers.indexOf('registeredName');
+      if (uidCol >= 0 && nameCol >= 0) {
+        var rv = reg.sh.getRange(2, 1, lastR - 1, reg.headers.length).getValues();
+        for (var k = 0; k < rv.length; k++) {
+          var u = String(rv[k][uidCol] || '').trim();
+          if (u) uidName[u] = String(rv[k][nameCol] || '').trim();
+        }
+      }
+    }
+    out.forEach(function (o) {
+      o.creator = uidName[o.createdByUid] || o.createdByName || '';
+    });
+  }
   return { ok: true, today: today, count: out.length, events: out };
 }
 
