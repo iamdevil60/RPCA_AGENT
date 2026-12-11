@@ -571,37 +571,44 @@ function actionEventList(p) {
   return { ok: true, today: today, count: out.length, events: out };
 }
 
-// รันครั้งเดียวในตัวแก้ไข Apps Script: สร้างชีต events + ใส่งานแต่งตัวอย่างจริง
-function seedFirstEvent() {
+// รันครั้งเดียวในตัวแก้ไข Apps Script: ล้างงานทั้งหมด แล้วใส่งาน "ทดสอบระบบ" (mockup)
+function resetEventsToMock() {
   var ev = getEventSheet();
-  // กันซ้ำ: ถ้ามีงานนี้แล้วไม่ใส่อีก
   var last = ev.sh.getLastRow();
-  if (last >= 2) {
-    var titles = ev.sh.getRange(2, ev.headers.indexOf('title') + 1, last - 1, 1).getValues();
-    for (var i = 0; i < titles.length; i++) {
-      if (String(titles[i][0]).indexOf('ปาล์มมี่') !== -1) return 'already seeded';
+  // ล้างข้อมูลเดิมทั้งหมด (เก็บหัวตาราง)
+  if (last >= 2) { ev.sh.deleteRows(2, last - 1); }
+  var mocks = [
+    {
+      type: 'งานมงคลสมรส',
+      title: 'พ.ต.อ.ทดสอบ ระบบ (เทส) ❤️ น.ส.ตัวอย่าง ทดลอง (ม็อค)',
+      detail: '🧪 ข้อมูลทดสอบระบบ\n🕗 09.00 น. พิธีหมั้น\n🕙 10.30 น. พิธีมงคลสมรส\n🍽️ 12.00 น. รับประทานอาหารกลางวัน',
+      dateStart: '2026-12-20', dateEnd: '2026-12-20', time: '09.00 น.',
+      location: 'หอประชุมทดสอบ (MOCK VENUE) กรุงเทพฯ',
+      mapUrl: 'https://maps.google.com/?q=bangkok', contact: '0800000000'
+    },
+    {
+      type: 'งานบวช',
+      title: 'งานอุปสมบท นายทดสอบ สอง (ม็อค)',
+      detail: '🧪 ข้อมูลทดสอบระบบ\nนาคเอก — บวช ณ วัดทดสอบ',
+      dateStart: '2026-12-28', dateEnd: '2026-12-29', time: '08.00 น.',
+      location: 'วัดทดสอบธรรม (MOCK) จ.ทดสอบ',
+      mapUrl: '', contact: ''
     }
-  }
-  var rec = {
-    id: 'EV' + new Date().getTime(),
-    createdByUid: 'seed',
-    createdByName: 'ระบบ',
-    type: 'งานมงคลสมรส',
-    title: 'พ.ต.ท.ภานุพงศ์ ชมดารา (เกตุ) ❤️ ประวีณา ยอดเยี่ยม (ปาล์มมี่)',
-    detail: '🕗 08.09 น. พิธีหมั้น\n🕙 10.09 น. พิธีมงคลสมรส\n🍽️ 12.00 น. รับประทานอาหารเที่ยง (บุฟเฟต์)',
-    dateStart: '2026-12-12',
-    dateEnd: '2026-12-12',
-    time: '08.09 น.',
-    location: 'โพธาลัย กรุงเทพฯ (CHILL OUT ROOM) PHOTHALAI BANGKOK',
-    mapUrl: 'https://maps.app.goo.gl/s7ARCJC5oYSi86n89',
-    contact: '',
-    imageUrl: '',
-    status: 'active',
-    createdAt: Utilities.formatDate(new Date(), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm:ss")
-  };
-  var row = ev.headers.map(function (h) { return rec.hasOwnProperty(h) ? rec[h] : ''; });
-  ev.sh.appendRow(row);
-  return 'seeded: ' + rec.title;
+  ];
+  mocks.forEach(function (m) {
+    var rec = {
+      id: 'EV' + new Date().getTime() + Math.floor(Math.random() * 1000),
+      createdByUid: 'mock', createdByName: 'ระบบทดสอบ',
+      type: m.type, title: m.title, detail: m.detail,
+      dateStart: m.dateStart, dateEnd: m.dateEnd, time: m.time,
+      location: m.location, mapUrl: m.mapUrl, contact: m.contact,
+      imageUrl: '', status: 'active',
+      createdAt: Utilities.formatDate(new Date(), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm:ss")
+    };
+    var row = ev.headers.map(function (h) { return rec.hasOwnProperty(h) ? rec[h] : ''; });
+    ev.sh.appendRow(row);
+  });
+  return 'reset done: ' + mocks.length + ' mock events';
 }
 
 // ส่งเฉพาะฟิลด์ที่โชว์ได้ (ตัด ' นำเบอร์ออก)
