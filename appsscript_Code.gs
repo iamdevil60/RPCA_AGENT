@@ -545,7 +545,15 @@ function actionEventList(p) {
     var vals = ev.sh.getRange(2, 1, last - 1, ev.headers.length).getValues();
     for (var i = 0; i < vals.length; i++) {
       var o = {};
-      ev.headers.forEach(function (h, j) { o[h] = String(vals[i][j] || '').trim(); });
+      ev.headers.forEach(function (h, j) {
+        var val = vals[i][j];
+        if ((h === 'dateStart' || h === 'dateEnd') && Object.prototype.toString.call(val) === '[object Date]') {
+          // Google Sheets แปลงสตริงวันที่เป็น Date — format กลับด้วย timezone ของชีตเพื่อกันวันเลื่อน
+          o[h] = Utilities.formatDate(val, ss().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+        } else {
+          o[h] = String(val || '').trim();
+        }
+      });
       if (!o.title) continue;
       if (String(o.status) === 'deleted') continue;
       var ds = o.dateStart, de = o.dateEnd || o.dateStart;
