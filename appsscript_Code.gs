@@ -61,6 +61,7 @@ function handle(e, p) {
       case 'access':     out = actionAccess(p); break;
       case 'eventCreate': out = actionEventCreate(p); break;
       case 'eventList':   out = actionEventList(p); break;
+      case 'eventDigest': out = actionEventDigest(p); break;
       default:          out = { ok: false, error: 'unknown_action' };
     }
   } catch (err) {
@@ -569,6 +570,38 @@ function actionEventList(p) {
   }
   out.sort(function (a, b) { return (a.dateStart < b.dateStart) ? -1 : (a.dateStart > b.dateStart ? 1 : 0); });
   return { ok: true, today: today, count: out.length, events: out };
+}
+
+// ====== DIGEST (ตอบงานวันนี้ ครั้งแรกของวันต่อกลุ่ม หลัง 09.00) ======
+function getLastDigestSheet() {
+  var sh = ss().getSheetByName('lastDigest');
+  if (!sh) { sh = ss().insertSheet('lastDigest'); sh.appendRow(['chatId', 'lastSent']); }
+  return sh;
+}
+// n8n เรียกเมื่อมีข้อความ (ไม่ใช่คำสั่ง) หลัง 09.00: คืน events ของวันนี้ถ้ายังไม่เคยส่งวันนี้
+function actionEventDigest(p) {
+  var chatId = String((p && p.chatId) || '').trim();
+  var today = todayBKK();
+  if (!chatId) return { ok: true, send: false, today: today };
+  var list = actionEventList({ date: today });
+  var evs = list.events || [];
+  if (evs.length === 0) return { ok: true, send: false, today: today };
+  var sh = getLastDigestSheet();
+  var last = sh.getLastRow();
+  var rowNum = -1;
+  if (last >= 2) {
+    var vals = sh.getRange(2, 1, last - 1, 2).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      if (String(vals[i][0]).trim() === chatId) {
+        rowNum = 2 + i;
+        if (String(vals[i][1]).trim() === today) return { ok: true, send: false, today: today };
+        break;
+      }
+    }
+  }
+  if (rowNum > 0) { sh.getRange(rowNum, 2).setValue(today); }
+  else { sh.appendRow([chatId, today]); }
+  return { ok: true, send: true, today: today, events: evs };
 }
 
 // รันครั้งเดียวในตัวแก้ไข Apps Script: ล้างงานทั้งหมด แล้วใส่งาน "ทดสอบระบบ" (mockup)
