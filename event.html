@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RPCA60 เพิ่มงาน/กิจกรรม</title>
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;font-family:'Sarabun',sans-serif;}
+  body{background:#f0f4f8;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px;}
+  .card{background:#fff;border-radius:16px;padding:24px 20px;width:100%;max-width:460px;box-shadow:0 4px 20px rgba(0,0,0,.1);}
+  .header{text-align:center;margin-bottom:14px;}
+  .header h1{font-size:19px;color:#1E3A5F;font-weight:700;}
+  .header p{font-size:12px;color:#888;margin-top:3px;}
+  label{display:block;font-size:13px;color:#555;margin:12px 0 4px;font-weight:600;}
+  label .req{color:#c0392b;}
+  input,select,textarea{width:100%;padding:10px 12px;border:1.5px solid #ddd;border-radius:8px;font-size:15px;color:#333;font-family:inherit;}
+  textarea{min-height:76px;resize:vertical;}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:#1E3A5F;}
+  .row{display:flex;gap:10px;}.row>div{flex:1;}
+  .btn{width:100%;padding:12px;border:none;border-radius:10px;font-size:16px;font-weight:600;cursor:pointer;margin-top:16px;}
+  .btn:active{opacity:.85;}
+  .btn-primary{background:#1E3A5F;color:#fff;}
+  .btn-secondary{background:#eee;color:#555;}
+  .btn:disabled{opacity:.5;cursor:not-allowed;}
+  .alert{padding:11px 13px;border-radius:8px;font-size:14px;margin-top:12px;display:none;}
+  .alert-error{background:#fff0f0;color:#c0392b;border:1px solid #f5c6cb;}
+  .alert-success{background:#f0fff4;color:#27ae60;border:1px solid #c3e6cb;}
+  .alert-info{background:#f0f4ff;color:#1E3A5F;border:1px solid #c5d4f0;}
+  .step{display:none;}.step.active{display:block;}
+  .loading{text-align:center;color:#888;font-size:14px;padding:24px 0;}
+  .hint{font-size:12px;color:#999;margin-top:4px;}
+  .ok-box{text-align:center;padding:14px 0;}
+  .ok-box .big{font-size:44px;}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="header">
+    <h1>🗓️ เพิ่มงาน / กิจกรรม</h1>
+    <p>RPCA รุ่น 60</p>
+  </div>
+
+  <div class="step active" id="step-loading"><div class="loading">⏳ กำลังเชื่อมต่อ LINE...</div></div>
+
+  <!-- FORM -->
+  <div class="step" id="step-form">
+    <label>ประเภทงาน <span class="req">*</span></label>
+    <select id="f-type">
+      <option value="งานมงคลสมรส">💍 งานมงคลสมรส</option>
+      <option value="งานบวช">🧡 งานบวช</option>
+      <option value="งานฌาปนกิจ">🕊️ งานฌาปนกิจ</option>
+      <option value="งานขึ้นบ้านใหม่">🏠 งานขึ้นบ้านใหม่</option>
+      <option value="งานเลี้ยง/รุ่นพบปะ">🎉 งานเลี้ยง/รุ่นพบปะ</option>
+      <option value="ประชุม/สัมมนา">📋 ประชุม/สัมมนา</option>
+      <option value="อื่นๆ">📌 อื่นๆ</option>
+    </select>
+
+    <label>ชื่องาน <span class="req">*</span></label>
+    <input type="text" id="f-title" placeholder="เช่น งานแต่ง เกตุ & ปาล์มมี่" maxlength="120">
+
+    <div class="row">
+      <div>
+        <label>วันที่เริ่ม <span class="req">*</span></label>
+        <input type="date" id="f-dateStart">
+      </div>
+      <div>
+        <label>วันสิ้นสุด</label>
+        <input type="date" id="f-dateEnd">
+      </div>
+    </div>
+    <div class="hint">งานวันเดียว เว้นวันสิ้นสุดไว้ได้</div>
+
+    <label>เวลา</label>
+    <input type="text" id="f-time" placeholder="เช่น 10.09 น.">
+
+    <label>สถานที่</label>
+    <input type="text" id="f-location" placeholder="เช่น โรงแรม... / วัด...">
+
+    <label>ลิงก์แผนที่ (Google Maps)</label>
+    <input type="text" id="f-mapUrl" placeholder="https://maps.app.goo.gl/...">
+
+    <label>เบอร์ติดต่อ</label>
+    <input type="text" id="f-contact" placeholder="08xxxxxxxx">
+
+    <label>รายละเอียดเพิ่มเติม</label>
+    <textarea id="f-detail" placeholder="กำหนดการ / หมายเหตุ"></textarea>
+
+    <div class="alert" id="alert"></div>
+    <button class="btn btn-primary" id="btn-save" onclick="save()">💾 บันทึกงาน</button>
+    <button class="btn btn-secondary" onclick="liff.closeWindow && liff.closeWindow()">ปิด</button>
+  </div>
+
+  <!-- SUCCESS -->
+  <div class="step" id="step-ok">
+    <div class="ok-box">
+      <div class="big">✅</div>
+      <h2 style="color:#1E3A5F;margin-top:8px;">บันทึกงานเรียบร้อย!</h2>
+      <p style="color:#888;margin-top:8px;font-size:14px;">พิมพ์ <b>#งาน</b> ในกลุ่มเพื่อดูงานทั้งหมดได้เลย</p>
+    </div>
+    <button class="btn btn-secondary" onclick="resetForm()">➕ เพิ่มงานอีก</button>
+    <button class="btn btn-primary" onclick="liff.closeWindow && liff.closeWindow()">เสร็จสิ้น</button>
+  </div>
+</div>
+
+<script>
+/* ====== CONFIG ====== */
+const LIFF_ID     = '__LIFF_EVENT_ID__';   // << ใส่ LIFF ID ของหน้า event.html
+const BACKEND_URL = 'https://script.google.com/macros/s/AKfycbwQpiPxazbEp-LIitBz1o97F2-hmFtW8cefKGC2595O7d_qkFi0SVv-hnF7BnlzoJW-/exec';
+/* ==================== */
+
+let ACCESS_TOKEN = '';
+let MY_NAME = '';
+
+function show(id){ document.querySelectorAll('.step').forEach(s=>s.classList.remove('active')); document.getElementById(id).classList.add('active'); }
+function msg(t,type){ const a=document.getElementById('alert'); a.className='alert alert-'+type; a.textContent=t; a.style.display='block'; }
+function clearMsg(){ document.getElementById('alert').style.display='none'; }
+
+async function api(payload){
+  payload.accessToken = ACCESS_TOKEN;
+  const res = await fetch(BACKEND_URL,{method:'POST',body:JSON.stringify(payload)});
+  return res.json();
+}
+
+async function boot(){
+  try{
+    await liff.init({liffId:LIFF_ID});
+    if(!liff.isLoggedIn()){ liff.login(); return; }
+    ACCESS_TOKEN = liff.getAccessToken();
+    try{ const pf = await liff.getProfile(); MY_NAME = pf.displayName||''; }catch(e){}
+  }catch(e){ document.getElementById('step-loading').innerHTML='<div class="loading" style="color:#c0392b;">เชื่อมต่อ LINE ไม่สำเร็จ: '+e+'</div>'; return; }
+  show('step-form');
+}
+
+async function save(){
+  clearMsg();
+  const type=document.getElementById('f-type').value;
+  const title=document.getElementById('f-title').value.trim();
+  const dateStart=document.getElementById('f-dateStart').value;
+  if(!title){ msg('กรุณากรอกชื่องาน','error'); return; }
+  if(!dateStart){ msg('กรุณาเลือกวันที่เริ่ม','error'); return; }
+  const payload={
+    action:'eventCreate', type, title, dateStart,
+    dateEnd:document.getElementById('f-dateEnd').value,
+    time:document.getElementById('f-time').value.trim(),
+    location:document.getElementById('f-location').value.trim(),
+    mapUrl:document.getElementById('f-mapUrl').value.trim(),
+    contact:document.getElementById('f-contact').value.trim(),
+    detail:document.getElementById('f-detail').value.trim(),
+    createdByName:MY_NAME
+  };
+  const btn=document.getElementById('btn-save'); btn.disabled=true; btn.textContent='⏳ กำลังบันทึก...';
+  try{
+    const r=await api(payload);
+    if(r && r.ok){ show('step-ok'); }
+    else{ msg('บันทึกไม่สำเร็จ: '+((r&&r.error)||'unknown'),'error'); }
+  }catch(e){ msg('ผิดพลาด: '+e,'error'); }
+  btn.disabled=false; btn.textContent='💾 บันทึกงาน';
+}
+
+function resetForm(){
+  ['f-title','f-dateStart','f-dateEnd','f-time','f-location','f-mapUrl','f-contact','f-detail'].forEach(id=>document.getElementById(id).value='');
+  clearMsg(); show('step-form');
+}
+
+boot();
+</script>
+</body>
+</html>
